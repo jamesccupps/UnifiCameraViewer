@@ -1905,11 +1905,25 @@ async function updateSuite() {
     const appLog = fs.readFileSync(path.join(userData, "protect-panes.log"), "utf8");
     return { ...run, appLog, noteLeft: fs.existsSync(path.join(userData, "updates", AFTER_UPDATE_FILE)) };
   };
+  const front = process.platform === "win32" ? sampleAboveForeground("Building Lobby", 20) : null;
+  await front?.ready;
   const done = await afterUpdate("ok", thisVersion);
+  front?.stop();
   const lobby = done.result.cameraWindows?.find((w) => w.title === "Building Lobby");
   check("after an update the cameras come back in front and the camera list starts minimized",
     done.result.manager?.minimized === true && lobby?.visible === true && !lobby.minimized && /cameras back in front, camera list minimized/.test(done.appLog) && !done.noteLeft,
     JSON.stringify({ manager: done.result.manager, lobby, noteLeft: done.noteLeft }));
+  // "In front" means above the other programs' windows, which moveTop() alone never managed: the
+  // copy an update starts is a background program to Windows, and its cameras stayed behind
+  // exacqVision from 1.4.10 to 1.4.16. Every sample counts while the window is shown and the window
+  // in front hasn't changed. Needs another program's window in front, kept there: on a PC in use
+  // there always is one, unless the person switches windows before the camera shows; a CI runner
+  // may have none.
+  const zs = (await front?.done) ?? [];
+  if (zs.length) {
+    check("after an update the camera window is above the window another program has in front (without the focus)",
+      zs.every((z) => z.above), `in front: ${zs.at(-1).front}; above it: ${zs.map((z) => (z.above ? "y" : "n")).join("")}`);
+  } else console.log("  SKIP  after an update the camera window is above another program's window in front: none stayed in front while it showed");
   const failedRun = await afterUpdate("failed", "9.9.9");
   const failedStatus = failedRun.result.actions[0]?.value?.status;
   check("an update that didn't install shows the camera list, which says so",
@@ -2483,6 +2497,54 @@ while ((Get-Date) -lt $end) {
     resolve(out.trim().split(/\r?\n/).filter((l) => /^\d+ /.test(l)).map((l) => {
       const [t, v] = l.split(" ");
       return { t: Number(t), above: v === "True" };
+    }));
+  }));
+  return { ready, done, stop: () => child.kill() };
+}
+
+/**
+ * Windows only: sample every 100 ms whether window `title` is above the window in front (the
+ * foreground window), when that belongs to another program: on this PC, whatever the person using it
+ * has in front. The app the tests start is a background program to Windows, as the copy an update's
+ * helper starts is. `done` resolves to [{ t, above, front }] (front: the foreground window's process
+ * name), for the samples where the window is shown and the window in front is still the one that
+ * was in front when sampling started. A window the person activates since belongs above, so those
+ * samples say nothing (a run while the owner worked switched windows twice in a second).
+ */
+function sampleAboveForeground(title, seconds) {
+  const ps = `
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class ZF {
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  public static bool Above(IntPtr a, IntPtr b) { for (IntPtr h = GetWindow(b, 3); h != IntPtr.Zero; h = GetWindow(h, 3)) if (h == a) return true; return false; }
+}
+'@
+$f0 = [ZF]::GetForegroundWindow()
+"ready"
+$end = (Get-Date).AddSeconds(${seconds})
+while ((Get-Date) -lt $end) {
+  $a = [ZF]::FindWindow([NullString]::Value, ${JSON.stringify(title)}); $f = [ZF]::GetForegroundWindow()
+  if ($a -ne [IntPtr]::Zero -and $f -ne [IntPtr]::Zero -and $f -eq $f0 -and [ZF]::IsWindowVisible($a)) {
+    $pa = 0; $pf = 0; [void][ZF]::GetWindowThreadProcessId($a, [ref]$pa); [void][ZF]::GetWindowThreadProcessId($f, [ref]$pf)
+    if ($pa -ne $pf) { "$([DateTimeOffset]::Now.ToUnixTimeMilliseconds()) $([ZF]::Above($a, $f)) $((Get-Process -Id $pf -ErrorAction SilentlyContinue).ProcessName)" }
+  }
+  Start-Sleep -Milliseconds 100
+}`;
+  const child = spawn("powershell", ["-NoProfile", "-Command", ps], { stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  let markReady;
+  const ready = new Promise((resolve) => { markReady = resolve; });
+  child.stdout.on("data", (d) => { out += d; if (/\bready\b/.test(out)) markReady(); });
+  const done = new Promise((resolve) => child.on("exit", () => {
+    markReady();
+    resolve(out.trim().split(/\r?\n/).filter((l) => /^\d+ /.test(l)).map((l) => {
+      const [t, v, front] = l.split(" ");
+      return { t: Number(t), above: v === "True", front };
     }));
   }));
   return { ready, done, stop: () => child.kill() };

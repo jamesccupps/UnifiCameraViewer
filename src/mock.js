@@ -130,7 +130,7 @@ class MockCamera {
       ? ["-i", this.image, "-vf", `scale=${w}:${h}`]
       : ["-f", "lavfi", "-i", `testsrc2=size=${w}x${h}:rate=1`, "-vf", `hue=h=${this.index * 70}`];
     return new Promise((resolve, reject) => {
-      const proc = spawn(ffmpegPath(), ["-hide_banner", "-loglevel", "error", ...input, "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"] });
+      const proc = spawn(ffmpegPath(), ["-hide_banner", "-loglevel", "error", ...input, "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
       const chunks = [];
       proc.stdout.on("data", (c) => chunks.push(c));
       proc.on("error", (err) => reject(new Error(`mock camera needs ffmpeg: ${err.message}`)));
@@ -221,7 +221,11 @@ class MockSubscription {
       "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "100000",
       "pipe:1",
     ];
-    const proc = spawn(ffmpegPath(), args, { stdio: ["ignore", "pipe", "inherit"] });
+    // windowsHide: without it ffmpeg, a console program, gets a console window. In a test run on
+    // 2026-11-25 the foreground went to Windows Terminal for a moment as the mock's encoder started,
+    // then back, and the window that got it back went on top of a camera window the update check had
+    // just raised. With it the window in front stayed put through the whole run.
+    const proc = spawn(ffmpegPath(), args, { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
     this.#proc = proc;
     let buf = Buffer.alloc(0);
     let initParts = [];

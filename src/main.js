@@ -13,7 +13,7 @@ import { Previews } from "./previews.js";
 import { decryptPassword, DEFAULT_SETTINGS, encryptPassword, newId, Store } from "./store.js";
 import { UPDATE_PUBLIC_KEY } from "./update-key.js";
 import { scoopInstall, sourceKind, takeAfterUpdateNote, Updater, writeAfterUpdateNote } from "./updater.js";
-import { debounce, isFileUrlOf, normalizeHost, syncLoginItem, throttle } from "./util.js";
+import { debounce, isFileUrlOf, normalizeHost, raiseWithoutFocus, syncLoginItem, throttle } from "./util.js";
 import { placeWindow, windowBounds } from "./window-bounds.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -421,7 +421,7 @@ function openCameraWindow(key, { flash = true, raise = false } = {}) {
   if (process.env.PANES_DEVTOOLS === "1") win.webContents.openDevTools({ mode: "detach" });
   // Never steal focus from whatever the operator is using (exacqVision etc.). `raise` (after an
   // update) also puts it above other apps' windows, still without the focus.
-  win.once("ready-to-show", () => { win.showInactive(); if (raise) win.moveTop(); });
+  win.once("ready-to-show", () => { win.showInactive(); if (raise) raiseWithoutFocus(win); });
   // Arrange and the editor's "Use what's on screen" count only visible windows, per screen. The
   // notify at the end of openCamera comes before ready-to-show, so tell the list on each change.
   for (const ev of ["show", "hide", "minimize", "restore"]) win.on(ev, notifyManager);

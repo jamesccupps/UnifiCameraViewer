@@ -16,6 +16,25 @@ export function sleep(ms, signal) {
   });
 }
 
+/**
+ * Puts a window above other programs' windows without taking the focus. moveTop() alone
+ * (SetWindowPos HWND_TOP, no activation) leaves a background program's window under the one in
+ * front: measured 2026-11-25 with Chrome in front, 3 runs of 3. The copy the update helper starts
+ * is such a program, so from 1.4.10 to 1.4.16 the cameras could come back behind the window in front
+ * after an update (on Camera Desktop, after 1.4.16's). Always on top on and off again takes the
+ * window into the topmost band and back to the top of the normal one, above the window in front,
+ * still without the focus. A window that's always on top by choice stays that way.
+ */
+export function raiseWithoutFocus(win) {
+  if (win.isDestroyed()) return;
+  if (win.isAlwaysOnTop()) {
+    win.moveTop();
+    return;
+  }
+  win.setAlwaysOnTop(true);
+  win.setAlwaysOnTop(false);
+}
+
 export function debounce(fn, ms) {
   let timer = null;
   const wrapped = (...args) => {

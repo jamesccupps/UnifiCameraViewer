@@ -1,6 +1,6 @@
 import { BrowserWindow, WebContentsView } from "electron";
 import { cellRects, templateById } from "./grid.js";
-import { debounce } from "./util.js";
+import { debounce, raiseWithoutFocus } from "./util.js";
 import { placeWindow, windowBounds } from "./window-bounds.js";
 
 /*
@@ -98,7 +98,7 @@ export class GridWindow {
     win.once("ready-to-show", () => {
       if (this.grid.hidden) return;
       win.showInactive();
-      if (raise) win.moveTop();
+      if (raise) raiseWithoutFocus(win);
     });
     win.webContents.on("did-finish-load", () => this.#layout());
     const saveBounds = debounce(() => {
