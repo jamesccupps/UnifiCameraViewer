@@ -113,6 +113,25 @@ const last = (result) => result.samples[result.samples.length - 1]?.cams ?? {};
 // samples started in the last second before the action.
 const sampleBefore = (result, t) => result.samples.filter((s) => s.t < t - 1_000).at(-1)?.cams ?? {};
 
+// The most frames a camera's player decoded (`player`: its `rebuilds` count, one MediaSource; each
+// rebuild starts the count again from 0), counted only once that count was seen rising at two of the
+// player's samples, wherever they fall. Progress rather than a count at one sample: a page that
+// starts late, or whose reads stall for a few seconds, still gets there. A picture frozen from the
+// start doesn't rise twice, and a stream that never decodes stays at 0.
+function steadyFrames(result, key, player) {
+  let best = 0, prev = 0, rises = 0;
+  for (const s of result.samples) {
+    const c = s.cams[key];
+    if (c?.rebuilds !== player || typeof c.decodedFrames !== "number") continue;
+    if (c.decodedFrames > prev) rises++;
+    prev = c.decodedFrames;
+    if (rises >= 2) best = Math.max(best, c.decodedFrames);
+  }
+  return best;
+}
+const framesTrace = (result, key) => result.samples.map((s) => s.cams[key]).filter(Boolean)
+  .map((c) => (c.error ? "error" : `${c.status}:${c.rebuilds}/${c.decodedFrames}`)).join(" ");
+
 // What a camera page shows: a picture (the video's frame, the held last frame, or the 360° canvas)
 // and its status words. For the checks that a stream starting again (another quality, a resume
 // after Enlarge) never leaves a blank picture or says "Connecting…" at once. Reads the page itself,
@@ -3063,16 +3082,25 @@ async function e2eSuite() {
     check("Garage console connected", conn[ids.G]?.state === "connected", JSON.stringify(conn[ids.G]));
     check("wrong password reported as login failure", conn[ids.X]?.state === "authfailed", JSON.stringify(conn[ids.X]));
     check("unreachable console reported and retrying", conn[ids.D]?.state === "error", JSON.stringify(conn[ids.D]));
-    // Garage's window gets Reconnect stream at 12 s (below), which starts its decoder's frame count
-    // again: by the end it had about 3 s of 1080p to reach 30 frames, and a slow release runner
-    // decoded 13 (v1.4.7's first run) or 28 (v1.4.6's). So its frames are judged on the last sample
-    // before the reconnect; the reconnect check covers the end.
+    // Garage's window gets Reconnect stream at 12 s (below), which rebuilds its decoder and starts
+    // the frame count again, so no one sample holds all it decoded. Judged at the end, a slow
+    // release runner had 13 (v1.4.7's first run) or 28 (v1.4.6's); judged at the last sample at
+    // least 1 s before the reconnect (10 s), 22 (main's CI, 2026-11-23) and 13 (v1.4.16's first
+    // run), live each time. On 11-23 the window's first frame came at about 8.6 s: the start's
+    // contention held up several pages and the camera list for seconds (their reads from 2 to 8 s
+    // came back identical, and actions due at 5-6.8 s ran at 8.2 s), while Building's two plain
+    // cameras decoded on at 15 fps. A stall hits pages unevenly, then, and comparing with another
+    // camera wouldn't cancel it. Garage is judged on progress instead (steadyFrames): 30 frames on
+    // the player it had before the reconnect, as before, but over every sample that player lasted
+    // (the one taken during the reconnect still counts its frames), and only once its count rose at
+    // two of them.
     const reconnectAt = result.actions.find((a) => a.act.label === "Reconnect stream")?.t ?? Infinity;
-    const beforeReconnect = sampleBefore(result, reconnectAt);
+    const garageFrames = steadyFrames(result, keys.garage, sampleBefore(result, reconnectAt)[keys.garage]?.rebuilds);
     for (const name of ["drops", "bogusCodec", "fisheye", "garage"]) {
       const c = cams[keys[name]];
-      const f = (name === "garage" ? beforeReconnect : cams)[keys[name]];
-      check(`${name}: live and decoding`, c?.status === "live" && f?.decodedFrames >= 30, c && `status=${c.status} frames=${f?.decodedFrames}`);
+      const frames = name === "garage" ? garageFrames : c?.decodedFrames;
+      check(`${name}: live and decoding`, c?.status === "live" && frames >= 30,
+        c && `status=${c.status} frames=${frames}${name === "garage" ? ` (status:player/frames by sample: ${framesTrace(result, keys.garage)})` : ""}`);
       check(`${name}: near live edge (lag < 1.5 s)`, c && c.lag < 1.5, c && `lag=${c.lag?.toFixed(2)}`);
     }
     const dropAt = servers[0].output.find((l) => l.includes(`dropping livestream ${cam(P.building, 0)}`));
