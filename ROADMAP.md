@@ -288,6 +288,31 @@ Options:
 - **Trust on first use for the listener:** a second remembered certificate per console (say `streamCertSha256`), saved the first time that port is seen. cert-pins.js's `lookup` would answer for host:<that port> too. A change would need the same "Trust the new certificate…" step as the console's own.
 - **Compare with the console's own pin,** if Protect's listener presents the same certificate as UniFi OS. That's worth one read-only check against a real console: a TLS handshake to each port, comparing fingerprints. If they match, no second pin is needed.
 
+## 18. Show only part of a 360° camera, dewarped (a wall-mounted one especially)
+
+Requested 2026-11-25: for a 360° camera like Camera Desktop's Receiving (wall-mounted), view only the part of the scene you care about, dewarped, instead of the whole 360.
+
+**Status:** partly there already; the gap below isn't built.
+
+Already in the app (since 1.0 / 1.2):
+- **Single view** (right-click → 360° view → Single view): one dewarped view of part of the scene, filling the window. Drag to aim, scroll to zoom (vertical field of view 10-120°). Lock layout locks the aim. This is the straight answer to "only part of it, dewarped".
+- **Quad** shows four such views. Receiving is set up that way (Nov 23 config): mount wall, one wide view (74°) looking down and three zoomed-in views (26°) along the wall at tilt -5°.
+- **Panorama** for a wall mount is one 180° strip, for a ceiling mount two. Drag moves it.
+- **Mount** (ceiling / wall / desk) comes from Protect and can be changed from the menu.
+
+The gap:
+- A Single view is a flat (perspective) picture. Past about 100° across it stretches the edges, so a wide area like a loading dock doesn't fit one view well.
+- A panorama strip, which keeps straight lines vertical across a wide angle, is fixed at 180°. Scroll does nothing on it, so you can't keep just, say, the 100° that covers the dock doors and lose the floor and ceiling at the sides.
+
+Proposed:
+- **Zoomable panorama:** scroll on a panorama strip narrows or widens its span (about 60-180°), and drag aims it, as in a Single view. Saved per window and per grid tile as `pano.span` (absent = 180°, so saved layouts don't change). For a ceiling mount, each of the two strips gets the same span; or a ceiling panorama could become one strip once it's narrowed.
+- Draw-side, it's a small change: `layout()` and the strip uniform in dewarp.js already take a span per viewport (`vp.span`, now always 180), and drag already uses it.
+
+Open:
+- Is a narrowed panorama what's wanted, or is Single view enough once you know it's there? Try Receiving in Single view first.
+- Ceiling mounts: keep two strips when narrowed, or one?
+- The window's shape: a 100° strip wants a wide window; the 360° Aspect ratio menu has 21:9 and Any shape already.
+
 ---
 
 ## Housekeeping found along the way
