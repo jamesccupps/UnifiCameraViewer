@@ -292,7 +292,7 @@ Options:
 
 Requested 2026-11-25: for a 360° camera like Camera Desktop's Receiving (wall-mounted), view only the part of the scene you care about, dewarped, instead of the whole 360.
 
-**Status:** partly there already; the gap below isn't built.
+**Status:** answered by Single view for Receiving. The owner tried it on 2026-11-25 and it looks about the same as Protect's own dewarped view of that camera (compared side by side in screenshots). The narrowable panorama below stays an idea, for an area too wide for one flat view.
 
 Already in the app (since 1.0 / 1.2):
 - **Single view** (right-click → 360° view → Single view): one dewarped view of part of the scene, filling the window. Drag to aim, scroll to zoom (vertical field of view 10-120°). Lock layout locks the aim. This is the straight answer to "only part of it, dewarped".
