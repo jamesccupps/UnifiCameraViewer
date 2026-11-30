@@ -134,6 +134,7 @@ async function init() {
   loadLog = new LoadLog({
     getMetrics: () => app.getAppMetrics(),
     getStreams: () => players().map((cw) => ({ state: cw.stream?.status.state, channel: cw.stream?.channel, view: entryOf(cw)?.dewarp?.mode })),
+    pageName,
     log: log.child("load"),
   });
   loadLog.start((process.env.PANES_SELFTEST_DIR && Number(process.env.PANES_LOAD_LOG_MS)) || 60 * 60_000);
@@ -1175,6 +1176,26 @@ function cameraTitle(key) {
   const entry = store.data.windows[key];
   if (name && entry && entry.name !== name) { entry.name = name; store.save(); }
   return name || entry?.name || "Camera";
+}
+
+/**
+ * What the page in process `pid` shows, for the load line: a camera's name (a tile's says its grid),
+ * the camera list, or a grid window's own page. Pages sharing a process are listed together. Reads
+ * names without cameraTitle(), which saves the config when a name changed.
+ */
+function pageName(pid) {
+  const camera = (cw) => {
+    const [consoleId, cameraId] = cw.key.split("/");
+    let name = "";
+    try { name = connections.get(consoleId)?.camera(cameraId)?.name ?? ""; } catch { /* ignore */ }
+    name ||= store.data.windows[cw.key]?.name || cameraId.slice(-6);
+    return cw.gw ? `${name} in ${cw.gw.grid.name}` : name;
+  };
+  const owns = (wc) => !!wc && !wc.isDestroyed() && wc.getOSProcessId() === pid;
+  const names = players().filter((cw) => owns(cw.wc)).map(camera);
+  if (managerWin && !managerWin.isDestroyed() && owns(managerWin.webContents)) names.push("camera list");
+  for (const gw of gridWins.values()) if (gw.isOpen && owns(gw.win.webContents)) names.push(`grid ${gw.grid.name}`);
+  return names.length > 1 ? `${names[0]} +${names.length - 1} more` : names[0] ?? null;
 }
 
 function consoleName(consoleId) {

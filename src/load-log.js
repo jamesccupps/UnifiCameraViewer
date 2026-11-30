@@ -3,7 +3,8 @@ import os from "node:os";
 /*
  * One line in the log each hour with what the app cost over that hour: CPU and RAM by process kind,
  * the streams playing, the video that came in (total, rate and the busiest cameras), the PC's free
- * RAM, the camera pages' stream restarts by reason, and the streams started over on their timer.
+ * RAM, the camera pages' stream restarts by reason, and the streams started over on their timer. The
+ * busiest page is named (the camera it shows) with its private memory.
  *
  * Why: a wall PC that slowed down over days (Camera Desktop, 2026-11: 14 windows, 10 of them 360°
  * Quad views, on a 35 W i3) left only a one-off snapshot of its processes and thousands of single
@@ -22,6 +23,7 @@ const MAX_REASONS = 20; // the reason comes from the page: don't let one keep in
 export class LoadLog {
   #getMetrics;
   #getStreams;
+  #pageName;
   #log;
   #now;
   #memory;
@@ -35,13 +37,15 @@ export class LoadLog {
    * @param {object} opts
    * @param {() => Electron.ProcessMetric[]} opts.getMetrics - app.getAppMetrics
    * @param {() => {state?: string, channel?: number, view?: string}[]} opts.getStreams - one per camera page
+   * @param {(pid: number) => string | null} [opts.pageName] - what a page process shows (a camera's name)
    * @param {{info: (msg: string) => void}} opts.log
    * @param {() => number} [opts.now]
    * @param {() => {free: number, total: number}} [opts.memory] - the PC's RAM in bytes
    */
-  constructor({ getMetrics, getStreams, log, now = Date.now, memory = () => ({ free: os.freemem(), total: os.totalmem() }) }) {
+  constructor({ getMetrics, getStreams, pageName = () => null, log, now = Date.now, memory = () => ({ free: os.freemem(), total: os.totalmem() }) }) {
     this.#getMetrics = getMetrics;
     this.#getStreams = getStreams;
+    this.#pageName = pageName;
     this.#log = log;
     this.#now = now;
     this.#memory = memory;
@@ -84,18 +88,29 @@ export class LoadLog {
       // A process not seen at the last line started since: all of its time is in this interval.
       const used = totals.get(id) - (this.#cpuSeen.get(id) ?? 0);
       const pct = (used / seconds) * 100;
-      const g = (groups[KINDS[p.type] ?? "other"] ??= { n: 0, cpu: 0, busiest: 0, ram: 0 });
+      const g = (groups[KINDS[p.type] ?? "other"] ??= { n: 0, cpu: 0, busiest: 0, busiestProc: null, ram: 0 });
       g.n++;
       g.cpu += pct;
-      g.busiest = Math.max(g.busiest, pct);
+      if (!g.busiestProc || pct > g.busiest) { g.busiest = pct; g.busiestProc = p; }
       g.ram += p.memory.workingSetSize * 1024; // Electron reports KB
     }
     this.#cpuSeen = totals;
     this.#since = now;
 
+    // Which camera the busiest page shows, and its memory: on Camera Desktop (2026-11-30) one page
+    // in 14 went from 17 to 74 % overnight while holding 145 MB against about 45, and finding which
+    // took matching process ids to cameras by start order. Private bytes where Windows gives them:
+    // the working set shrinks when RAM runs short, and the private bytes were what had grown.
+    const busiestText = (g) => {
+      const p = g.busiestProc;
+      let name = null;
+      try { name = this.#pageName(p.pid); } catch { /* a page closing as we look */ }
+      const mb = Math.round((p.memory.privateBytes ?? p.memory.workingSetSize) / 1024);
+      return ` (busiest ${Math.round(g.busiest)}${name ? `: ${name}, ${mb} MB` : ""})`;
+    };
     const order = ["main", "GPU", "pages", "other"].filter((k) => groups[k]);
     const label = (k) => (k === "pages" ? `${groups[k].n} pages` : k);
-    const cpu = order.map((k) => `${label(k)} ${Math.round(groups[k].cpu)}${k === "pages" && groups[k].n > 1 ? ` (busiest ${Math.round(groups[k].busiest)})` : ""}`);
+    const cpu = order.map((k) => `${label(k)} ${Math.round(groups[k].cpu)}${k === "pages" && groups[k].n > 1 ? busiestText(groups[k]) : ""}`);
     const ram = order.map((k) => `${k} ${Math.round(groups[k].ram / 2 ** 20)} MB`);
 
     const streams = this.#getStreams();

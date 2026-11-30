@@ -188,7 +188,8 @@ Adding a channel means editing **both** the preload allowlist and `registerIpc()
 - Loading drops window and layout entries that aren't objects, and a grid on a template without fixed cells (`auto`, or an unknown id) shows as 2×2. Either one used to crash startup on every launch. Top-level keys this version doesn't know are carried through, so a downgrade and upgrade keeps them. A startup failure goes to the log and, outside test runs, a `showErrorBox`; before, it exited with nothing shown.
 - `protect-panes.log`: connection log. Rolls to `.log.1` at 2 MB.
   - **The load line** (`[load] last 60 min: …`, hourly, `load-log.js`). It gives:
-    - CPU as % of one core, from each process's cumulative CPU time. The kinds are main, GPU, pages (each camera page, plus the camera list and grid windows while they're loaded; with the busiest page) and other.
+    - CPU as % of one core, from each process's cumulative CPU time. The kinds are main, GPU, pages (each camera page, plus the camera list and grid windows while they're loaded) and other.
+    - The busiest page: its CPU, what it shows, and its private memory, e.g. `(busiest 74: Free Street Interior, 145 MB)`. A tile says its grid; pages sharing a process are listed together. Main matches `getOSProcessId()` to its pages (`pageName()`, 1.4.17). Why: on Camera Desktop (2026-11-30, 1.4.16), one page in 14 went from 17 to 74 % overnight while holding 145 MB against about 45. The timed refresh didn't touch it; reopening its window did. Finding which page it was took matching process ids to cameras by start order.
     - Working-set RAM per kind.
     - Live streams by quality, and how many are in a 360° view.
     - The video that came in: MB or GB, average Mbps, and the three busiest cameras. It's counted per page, so a window and a grid tile sharing one pooled socket count twice.

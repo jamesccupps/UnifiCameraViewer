@@ -616,7 +616,12 @@ async function streamsSuite() {
   const cpuOf = (name) => Number(new RegExp(`[(,] ?${name} (\\d+)`).exec(first.replace(/^.*CPU \(% of one core\)/, "("))?.[1]);
   const ramOf = (name) => Number(new RegExp(`RAM .*?${name} (\\d+) MB`).exec(first)?.[1]);
   check("the load line comes on its interval: two in 34 s at 15 s", loads.length === 2, loads.join("\n    "));
-  check("it gives CPU by process kind, counting each camera page", cpuOf("main") > 0 && cpuOf("GPU") >= 0 && /CPU \(% of one core\) .*4 pages \d+ \(busiest \d+\)/.test(first), first);
+  check("it gives CPU by process kind, counting each camera page", cpuOf("main") > 0 && cpuOf("GPU") >= 0 && /CPU \(% of one core\) .*4 pages \d+ \(busiest \d+/.test(first), first);
+  // The busiest page by the camera it shows, with its private memory (one page in 14 on Camera
+  // Desktop grew alone, and finding which took matching process ids by hand).
+  const busiest = /4 pages \d+ \(busiest \d+: ([^,()]+), (\d+) MB\)/.exec(first);
+  check("and names the busiest page's camera, with its memory",
+    busiest && /Lobby|Dock|Broken|Rewind/.test(busiest[1]) && Number(busiest[2]) > 5 && Number(busiest[2]) < 2000, first);
   check("and RAM in MB (Electron's KB converted)", ramOf("main") > 20 && ramOf("main") < 2000 && ramOf("pages") > 20, first);
   // Dock is offline at 15 s and Broken may be between restarts, so not every stream is live.
   check("and the streams by quality", /\d of 4 streams live \(Low 4\)/.test(first), first);
