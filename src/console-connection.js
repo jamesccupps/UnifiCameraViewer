@@ -3,10 +3,12 @@ import { ProtectAuthError, ProtectAuthorizationError, ProtectClient } from "unif
 import { bareLivestream, livestreamParams } from "./bare-livestream.js";
 import { errorText, sleep } from "./util.js";
 
-// A refused login isn't always a wrong password. The library reports every non-2xx login answer as
-// ProtectAuthError, including the 502/503 UniFi OS gives while it boots, and after a power cut the PC
-// can be up first. So a refused login is retried too, slowly enough that a real wrong password stays
-// far from any lockout: about 6 tries in the first 20 minutes, then one every 10 minutes.
+// A refused login isn't always a wrong password. UniFi OS also refuses a sign-in for its own state (its
+// clock out of sync, no internet, its directory server unreachable), which unifi-protect reports as
+// ProtectAuthError too, and after a power cut the PC can be up first. So a refused login is retried,
+// slowly enough that a real wrong password stays far from any lockout: about 6 tries in the first 20
+// minutes, then one every 10 minutes. The 502/503 UniFi OS gives while it boots isn't a refusal to the
+// library (5.5.0 on): it's an ordinary connect error, retried on the shorter schedule below.
 const AUTH_RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000, 600_000];
 const authRetryMs = (failures) => AUTH_RETRY_MS[Math.min(failures, AUTH_RETRY_MS.length - 1)];
 
@@ -215,7 +217,7 @@ export class ConsoleConnection extends EventEmitter {
           this.#log.warn(`login rejected: ${errorText(err)}; ${again.toLowerCase()}`);
           this.#set("authfailed", err instanceof ProtectAuthError
             ? `Login rejected. Use a local-only account (not a UI.com account) and check the password. ${again}`
-            : `Logged in, but this account has no access to Protect. ${again}`);
+            : `This account isn't allowed to use Protect on this console. ${again}`);
           await sleep(wait, signal);
           continue;
         }

@@ -24,8 +24,9 @@ const until = async (fn, ms = 3_000) => {
 
 const out = {};
 
-// UniFi OS answers 502/503 to a login while it boots, which the library reports as ProtectAuthError.
-// The console must keep being retried and connect once the login is accepted.
+// UniFi OS can refuse a good login for its own state (clock out of sync, no internet), which the
+// library reports as ProtectAuthError. The console must keep being retried and connect once the
+// login is accepted.
 {
   let calls = 0;
   const conn = new ConsoleConnection({ id: "c1", host: "h" }, async () => "pw", quiet, {
