@@ -7,6 +7,7 @@ import { ProtectAuthError, ProtectLivestreamUnavailableError } from "unifi-prote
 import { bareLivestream, videoOnlyInit } from "../src/bare-livestream.js";
 import { CameraStream } from "../src/camera-stream.js";
 import { ConsoleConnection } from "../src/console-connection.js";
+import { ScreenLock } from "../src/screen-lock.js";
 import { splitBoxes, trackSamples } from "./fake-console/fmp4.mjs";
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -245,6 +246,106 @@ const out = {};
   await new Promise((r) => setTimeout(r, 600));
   stream.stop();
   out.refreshed = { subs, inits, refreshes, gaps: at.slice(1).map((t, i) => Math.round(t - at[i])), reconnecting: statuses.includes("reconnecting") };
+}
+
+// CameraStream while Windows is locked (lock/unlock, screen-lock.js): a pause of its own. A restart
+// asked for meanwhile (a page reloaded after a crash) waits for the unlock; a window minimized
+// meanwhile stays paused after it, until restored; a halted stream (a codec this PC can't play)
+// stays halted.
+{
+  let subs = 0;
+  const sends = [];
+  const sub = ({ signal }) => {
+    subs++;
+    return {
+      state: "live",
+      initSegment: { codec: "avc1.4d401f", data: new Uint8Array(8) },
+      async *[Symbol.asyncIterator]() {
+        yield { type: "init", codec: "avc1.4d401f", data: new Uint8Array(8) };
+        while (!signal.aborted) {
+          await new Promise((r) => setTimeout(r, 5));
+          yield { type: "media", data: new Uint8Array(8) };
+        }
+      },
+      async [Symbol.asyncDispose]() {},
+    };
+  };
+  const cam = { isOnline: true, config: { channels: [{ id: 1, enabled: true }] }, livestream: sub };
+  const stream = new CameraStream({
+    getConnection: () => ({ state: "connected", name: "C", camera: () => cam }),
+    cameraId: "cam", resolveChannel: () => 1, log: quiet, send: (ch, p) => sends.push({ ch, p }),
+  });
+  const media = () => sends.filter((s) => s.ch === "cam:media").length;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const o = {};
+  stream.start();
+  await until(() => media() > 0);
+  o.lockStopped = stream.lock();
+  const mediaAtLock = media();
+  await wait(100);
+  o.mediaWhileLocked = media() - mediaAtLock;
+  o.lockedStatus = { ...stream.status };
+  stream.restart(); // a page reloaded while locked
+  await wait(50);
+  o.subsAfterRestartWhileLocked = subs;
+  o.unlockStarted = stream.unlock();
+  await until(() => stream.status.state === "live");
+  o.subsAfterUnlock = subs;
+  o.liveAfterUnlock = stream.status.state;
+  stream.lock();
+  stream.pause(); // minimized while locked
+  o.unlockStartedPaused = stream.unlock();
+  await wait(50);
+  o.pausedAfterUnlock = { subs, state: stream.status.state, text: stream.status.text };
+  stream.resume();
+  await until(() => stream.status.state === "live");
+  o.subsAfterResume = subs;
+  stream.halt("This PC can't play this stream");
+  o.lockStoppedHalted = stream.lock();
+  o.unlockStartedHalted = stream.unlock();
+  await wait(50);
+  o.halted = { subs, state: stream.status.state, text: stream.status.text };
+  stream.stop();
+  out.lockedStream = o;
+}
+
+// ScreenLock: off in Settings, a lock does nothing; on, it pauses until the unlock. An unlock Electron
+// didn't report is noticed by reading the lock state again, and the paused time is counted for the
+// load line, a pause still going included.
+{
+  let locked = false;
+  let enabled = false;
+  let now = 0;
+  const changes = [];
+  const warned = [];
+  const sl = new ScreenLock({
+    isLocked: () => locked, enabled: () => enabled, onChange: (paused, ms) => changes.push({ paused, ms }),
+    log: { warn: (m) => warned.push(m) }, pollMs: 20, now: () => now,
+  });
+  const o = {};
+  locked = true;
+  sl.locked();
+  o.offChanges = changes.length;
+  locked = false;
+  enabled = true;
+  locked = true;
+  sl.locked();
+  sl.locked(); // reported twice
+  now = 5_000;
+  o.takenWhilePaused = sl.takePausedMs();
+  await new Promise((r) => setTimeout(r, 80)); // still locked: the poll leaves it paused
+  o.pausedWhileLocked = sl.paused;
+  now = 8_000;
+  sl.unlocked();
+  sl.unlocked(); // reported twice
+  o.afterUnlock = { paused: sl.paused, changes: [...changes], taken: sl.takePausedMs(), takenAgain: sl.takePausedMs() };
+  now = 10_000;
+  sl.locked();
+  now = 12_000;
+  locked = false; // unlocked without an event
+  await until(() => !sl.paused, 1_000);
+  o.missed = { paused: sl.paused, last: changes.at(-1), warned: warned.length, taken: sl.takePausedMs() };
+  out.screenLock = o;
 }
 
 // UniFi Access readers (bare-livestream.js). ffmpeg makes 2 s of real fragmented MP4 with an AAC

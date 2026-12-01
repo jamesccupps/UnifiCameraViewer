@@ -4,7 +4,8 @@ import os from "node:os";
  * One line in the log each hour with what the app cost over that hour: CPU and RAM by process kind,
  * the streams playing, the video that came in (total, rate and the busiest cameras), the PC's free
  * RAM, the camera pages' stream restarts by reason, and the streams started over on their timer. The
- * busiest page is named (the camera it shows) with its private memory.
+ * busiest page is named (the camera it shows) with its private memory, and the time the streams were
+ * paused because Windows was locked is given when there was any (screen-lock.js).
  *
  * Why: a wall PC that slowed down over days (Camera Desktop, 2026-11: 14 windows, 10 of them 360°
  * Quad views, on a 35 W i3) left only a one-off snapshot of its processes and thousands of single
@@ -23,6 +24,7 @@ const MAX_REASONS = 20; // the reason comes from the page: don't let one keep in
 export class LoadLog {
   #getMetrics;
   #getStreams;
+  #pausedMs;
   #pageName;
   #log;
   #now;
@@ -37,14 +39,16 @@ export class LoadLog {
    * @param {object} opts
    * @param {() => Electron.ProcessMetric[]} opts.getMetrics - app.getAppMetrics
    * @param {() => {state?: string, channel?: number, view?: string}[]} opts.getStreams - one per camera page
+   * @param {() => number} [opts.pausedMs] - ms the streams were paused for the lock screen since the last call
    * @param {(pid: number) => string | null} [opts.pageName] - what a page process shows (a camera's name)
    * @param {{info: (msg: string) => void}} opts.log
    * @param {() => number} [opts.now]
    * @param {() => {free: number, total: number}} [opts.memory] - the PC's RAM in bytes
    */
-  constructor({ getMetrics, getStreams, pageName = () => null, log, now = Date.now, memory = () => ({ free: os.freemem(), total: os.totalmem() }) }) {
+  constructor({ getMetrics, getStreams, pausedMs = () => 0, pageName = () => null, log, now = Date.now, memory = () => ({ free: os.freemem(), total: os.totalmem() }) }) {
     this.#getMetrics = getMetrics;
     this.#getStreams = getStreams;
+    this.#pausedMs = pausedMs;
     this.#pageName = pageName;
     this.#log = log;
     this.#now = now;
@@ -119,7 +123,10 @@ export class LoadLog {
     for (const s of streams) if (s.channel !== undefined) byChannel[CHANNELS[s.channel] ?? `ch${s.channel}`] = (byChannel[CHANNELS[s.channel] ?? `ch${s.channel}`] ?? 0) + 1;
     const views = streams.filter((s) => s.view && s.view !== "off").length;
     const channelText = Object.entries(byChannel).map(([c, n]) => `${c} ${n}`).join(", ");
-    const streamText = `${live} of ${streams.length} streams live${channelText ? ` (${channelText})` : ""}${views ? `, ${views} in a 360° view` : ""}`;
+    const span = (s) => (s < 120 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
+    const pausedS = this.#pausedMs() / 1000;
+    const streamText = `${live} of ${streams.length} streams live${channelText ? ` (${channelText})` : ""}${views ? `, ${views} in a 360° view` : ""}`
+      + (pausedS >= 0.5 ? `; paused while Windows locked ${span(pausedS)}` : "");
 
     // Video in: the total and the three busiest cameras. A window and a grid tile of the same camera
     // at the same quality share one socket (the library pools them) but count twice here.
@@ -141,8 +148,7 @@ export class LoadLog {
     const refreshText = `timed refreshes ${this.#refreshes}`;
     this.#refreshes = 0;
 
-    const span = seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`;
-    return `last ${span}: CPU (% of one core) ${cpu.join(", ")}; RAM ${ram.join(", ")}; ${streamText}; ${videoText}; PC RAM free ${gb(free)} of ${gb(total)} GB; ${restartText}; ${refreshText}`;
+    return `last ${span(seconds)}: CPU (% of one core) ${cpu.join(", ")}; RAM ${ram.join(", ")}; ${streamText}; ${videoText}; PC RAM free ${gb(free)} of ${gb(total)} GB; ${restartText}; ${refreshText}`;
   }
 
   #cpuTotals(metrics) {

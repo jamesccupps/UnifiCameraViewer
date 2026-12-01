@@ -115,10 +115,11 @@ export function runSelfTest({ camWins, log, connections, hooks }) {
   const managerWindow = () => BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Protect Panes");
 
   // PANES_SELFTEST_ACTIONS: JSON list of { at, do, win, ... } driving camera windows with real input.
-  // `tile: "<grid name>#<index>"` instead of `win` drives a grid tile. tray-click, manager-js and
-  // grid-menu-click (a grid window's own menu, { grid, index, label }) don't need a camera.
+  // `tile: "<grid name>#<index>"` instead of `win` drives a grid tile. tray-click, manager-js,
+  // grid-menu-click (a grid window's own menu, { grid, index, label }), screen-event, power-event
+  // and lock-state don't need a camera.
   const results = [];
-  const APP_ACTIONS = new Set(["tray-click", "tray-balloon-click", "manager-js", "grid-menu-click", "screen-event"]);
+  const APP_ACTIONS = new Set(["tray-click", "tray-balloon-click", "manager-js", "grid-menu-click", "screen-event", "power-event", "lock-state"]);
   for (const act of JSON.parse(process.env.PANES_SELFTEST_ACTIONS || "[]")) {
     setTimeout(async () => {
       let value;
@@ -134,6 +135,13 @@ export function runSelfTest({ camWins, log, connections, hooks }) {
           } else if (act.do === "screen-event") {
             // A monitor can't be unplugged from a test: fire the event Electron would.
             screen.emit(act.event, {}, screen.getPrimaryDisplay(), []);
+          } else if (act.do === "power-event") {
+            // Nor can a test lock Windows: "lock-screen" or "unlock-screen", as powerMonitor sends them.
+            // The app doesn't listen to the real ones in test runs (main.js).
+            hooks.lockEvent(act.event);
+          } else if (act.do === "lock-state") {
+            // Windows locked or not, as the app reads it, with no event: an unlock Electron missed.
+            hooks.setLockState(act.locked);
           } else if (act.do === "grid-menu-click") {
             const item = findItem(hooks.gridPageMenuTemplate(act.grid, act.index ?? null), act.label);
             if (!item?.click) throw new Error(`no grid menu item "${act.label}"`);

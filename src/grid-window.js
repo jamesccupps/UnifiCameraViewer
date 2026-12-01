@@ -52,7 +52,7 @@ export class GridWindow {
    * @param {object} grid - the saved record (mutated in place by main.js)
    * @param {object} deps - { settings(), save(), fitBounds(b), boundsFrozen(), defaultBounds(), icon, gridPage, gridPreload,
    *   cameraPage, cameraPreload, makePlayer({ gw, index, tile, wc, like, autoChannel }), dropPlayer(player),
-   *   refreshMeta(player), log, tilesResized(gw, rects), closed(gw) }
+   *   refreshMeta(player), screenLocked(), log, tilesResized(gw, rects), closed(gw) }
    */
   constructor(grid, deps) {
     this.grid = grid;
@@ -209,9 +209,18 @@ export class GridWindow {
     for (const [i, t] of this.#tiles.entries()) if (t && this.#tileShown(i)) t.player.stream.resume();
   }
 
-  /** On screen: the window open, not hidden or minimized, and the tile not behind an enlarged one. */
+  /**
+   * On screen: the window open, not hidden or minimized, the tile not behind an enlarged one, and
+   * not behind the lock screen while the streams are paused for it (a cycle waits, a new quality
+   * starts at unlock).
+   */
   #visible(index) {
-    return this.isOpen && !this.grid.hidden && !this.win.isMinimized() && this.#tileShown(index);
+    return this.isOpen && !this.grid.hidden && !this.win.isMinimized() && this.#tileShown(index) && !this.#deps.screenLocked?.();
+  }
+
+  /** Windows locked (main.js pauses every stream): pages on their way in take over now. */
+  settleNow() {
+    this.#settle();
   }
 
   /** The page on its way into a tile, if any. It isn't in `players` until it takes over. */

@@ -763,6 +763,88 @@ async function streamsSuite() {
   check("the load line counts the timed refreshes apart from page restarts",
     Number(/timed refreshes (\d+)$/.exec(load3)?.[1]) >= 3 && /no page restarts/.test(load3) && !/renderer requested reset/.test(log3), load3);
   console.log(`  results: ${userData3}`);
+
+  // 4. Windows locked (screen-lock.js): every stream stops, windows and grid tiles, a cycling tile
+  // waits, and the unlock starts them again under the last picture. With the setting off a lock
+  // changes nothing. An unlock Electron didn't report is noticed within PANES_LOCK_POLL_MS. A test
+  // can't lock Windows: power-event does what Electron's events would, lock-state sets what the app
+  // reads. The app ignores the real lock in test runs, so locking this PC mid-run changes nothing.
+  // The grid tile cycles every 6 s from about 1 s in, so no switch is loading at 5 s or 23 s.
+  const userData4 = tmpDir("streams-lock");
+  const keys4 = { lobby: `${A}/aaaaaaaa-cam0`, dock: `${A}/aaaaaaaa-cam1`, fish: `${A}/aaaaaaaa-cam360` };
+  fs.writeFileSync(path.join(userData4, "config.json"), JSON.stringify({
+    version: 1,
+    consoles: [{ id: A, name: "Building", host: "mock-a", username: "m", password: null, mockCameras: ["Lobby", "Dock"] }],
+    windows: { [keys4.lobby]: win(0, 0), [keys4.fish]: win(500, 0) },
+    grids: [{ id: "grid-1", name: "G", templateId: "2x2", bounds: { x: 1000, y: 0, width: 640, height: 400 }, open: true,
+      tiles: [{ key: keys4.dock, channel: 2, cycle: { seconds: 6, then: [{ key: keys4.lobby, channel: 2 }] } }, null, null, null] }],
+    settings: { startHidden: false },
+  }, null, 2));
+  const setPause = (on) => `panes.invoke("mgr:set-setting", { name: "pauseWhenLocked", value: ${on} }).then(() => true)`;
+  const { result: r4 } = await runApp({
+    userData: userData4, results: path.join(userData4, "results"), seconds: 31, extraArgs: ["--mock"],
+    env: {
+      PANES_MOCK_FISHEYE: path.join(FIXTURES, "fisheye-ceiling.png"),
+      PANES_LOAD_LOG_MS: "14000",
+      PANES_LOCK_POLL_MS: "1000",
+      PANES_SELFTEST_ACTIONS: JSON.stringify([
+        { at: 5000, do: "power-event", event: "lock-screen" },
+        { at: 11000, do: "power-event", event: "unlock-screen" },
+        ...pictureProbes(11300, 13500, { win: 0 }),
+        ...pictureProbes(11300, 13500, { win: 1 }).filter((_, i) => i % 2 === 0),
+        { at: 15000, do: "manager-js", js: setPause(false) },
+        { at: 17000, do: "power-event", event: "lock-screen" },
+        { at: 21000, do: "power-event", event: "unlock-screen" },
+        { at: 21500, do: "manager-js", js: setPause(true) },
+        { at: 23000, do: "power-event", event: "lock-screen" },
+        { at: 25000, do: "lock-state", locked: false },
+      ]),
+    },
+  });
+  const actAt = (at) => r4.actions.find((a) => a.act.at === at && !a.act.js?.startsWith("(() =>"));
+  const [lock1, unlock1, setOff, lock2, unlock2, setOn, lock3, missed] = [5000, 11000, 15000, 17000, 21000, 21500, 23000, 25000].map(actAt);
+  check("the lock, unlock, setting and lock-state actions ran", [lock1, unlock1, setOff, lock2, unlock2, setOn, lock3, missed].every((a) => a?.ok),
+    JSON.stringify(r4.actions.filter((a) => !a.ok).map((a) => [a.act.do, a.error])));
+  const ids4 = [keys4.lobby, keys4.fish, "grid:G#0"];
+  const during = (from, to, lag = 500) => r4.samples.filter((s) => s.t > (from?.t ?? Infinity) + lag && s.t < (to?.t ?? -Infinity));
+  const fmt4 = (ss) => JSON.stringify(ss.map((s) => ids4.map((id) => [s.cams[id]?.status, s.cams[id]?.decodedFrames, id.startsWith("grid") ? s.cams[id]?.key?.slice(-4) : undefined])));
+  const playing = (ss, ids) => ss.length >= 2 && ids.every((id) => ss.every((s) => s.cams[id]?.status === "live") && ss.at(-1).cams[id].decodedFrames > ss[0].cams[id].decodedFrames);
+
+  const locked1 = during(lock1, unlock1);
+  check("Windows locked: every stream pauses (windows and grid tile) and says why",
+    locked1.length >= 2 && ids4.every((id) => locked1.every((s) => s.cams[id]?.status === "paused" && s.cams[id].statusText === "Paused while Windows is locked")), fmt4(locked1));
+  const still = during(lock1, unlock1, 2_500);
+  check("and no video comes in meanwhile: the frame counts stand still",
+    still.length >= 2 && ids4.every((id) => still.every((s) => s.cams[id]?.decodedFrames === still[0].cams[id]?.decodedFrames)), fmt4(still));
+  check("a cycling grid tile waits while Windows is locked, and cycles again after",
+    locked1.length >= 2 && locked1.every((s) => s.cams["grid:G#0"]?.key === locked1[0].cams["grid:G#0"]?.key)
+      && during(unlock1, lock2, 0).some((s) => s.cams["grid:G#0"]?.key && s.cams["grid:G#0"].key !== locked1[0].cams["grid:G#0"]?.key),
+    fmt4(r4.samples));
+  const after1 = during(unlock1, lock2, 2_500);
+  check("the unlock starts every stream again", playing(after1, [keys4.lobby, keys4.fish]) && after1.every((s) => s.cams["grid:G#0"]?.status === "live"), fmt4(after1));
+  for (const [name, w] of [["plain", 0], ["360°", 1]]) {
+    const ps = probed(r4, (a) => a.win === w);
+    check(`the picture stays up through the unlock, with no "Connecting…" (${name})`,
+      ps.length >= (w === 0 ? 20 : 10) && ps.every((p) => p.shown && !/Connecting/.test(p.text ?? "")), fmtProbes(ps));
+  }
+  const offLocked = during(lock2, unlock2);
+  check("with Pause while locked off, a lock changes nothing", playing(offLocked, [keys4.lobby, keys4.fish]), fmt4(offLocked));
+  const locked3 = during(lock3, missed);
+  const afterMissed = during(missed, { t: Infinity }, 2_500);
+  check("an unlock that wasn't reported is noticed, and the streams start again",
+    locked3.length >= 1 && locked3.every((s) => s.cams[keys4.lobby]?.status === "paused") && playing(afterMissed, [keys4.lobby, keys4.fish]),
+    `${fmt4(locked3)} | ${fmt4(afterMissed)}`);
+  const log4 = fs.readFileSync(path.join(userData4, "protect-panes.log"), "utf8");
+  const pausing = log4.match(/Windows locked: pausing \d+ streams until it's unlocked/g) ?? [];
+  check("the log says when the streams pause and start, and how long Windows was locked",
+    pausing.length === 2 && pausing.every((l) => /pausing 3 streams/.test(l)) && /Windows unlocked after [5-7] s: starting 3 streams again/.test(log4)
+      && /unlock wasn't reported: starting the streams again/.test(log4) && /Windows unlocked after [1-4] s: starting 3 streams again/.test(log4),
+    log4.split(/\r?\n/).filter((l) => /\[lock\]|Windows (un)?locked/.test(l)).join(" | "));
+  const loads4 = log4.split(/\r?\n/).filter((l) => /\[load\] last /.test(l));
+  const pausedIn = loads4.map((l) => Number(/paused while Windows locked (\d+) s/.exec(l)?.[1] ?? 0));
+  check("the load line gives the time the streams were paused for the lock",
+    loads4.length === 2 && pausedIn[0] >= 5 && pausedIn[0] <= 7 && pausedIn[1] >= 1 && pausedIn[1] <= 4, loads4.join("\n    "));
+  console.log(`  results: ${userData4}`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1139,6 +1221,25 @@ async function connectionSuite() {
   check("a live stream starts over on its timer: a new subscription and init each time, counted, no wait and no \"reconnecting\"",
     rf?.subs >= 3 && rf.inits === rf.subs && rf.refreshes >= rf.subs - 1 && rf.refreshes <= rf.subs && rf.gaps.every((g) => g >= 90 && g < 400) && !rf.reconnecting,
     JSON.stringify(rf));
+  const ls = out.lockedStream;
+  check("Windows locked: a live stream stops, sends nothing more and says why",
+    ls?.lockStopped === true && ls.mediaWhileLocked === 0 && ls.lockedStatus?.state === "paused" && ls.lockedStatus.text === "Paused while Windows is locked", JSON.stringify(ls));
+  check("a restart asked for while locked waits, and the unlock starts the stream again",
+    ls?.subsAfterRestartWhileLocked === 1 && ls.unlockStarted === true && ls.subsAfterUnlock === 2 && ls.liveAfterUnlock === "live", JSON.stringify(ls));
+  check("a window minimized while locked stays paused after the unlock, until it's restored",
+    ls?.unlockStartedPaused === false && ls.pausedAfterUnlock?.subs === 2 && ls.pausedAfterUnlock.state === "paused" && ls.pausedAfterUnlock.text === "Paused while minimized" && ls.subsAfterResume === 3,
+    JSON.stringify(ls));
+  check("a halted stream (a codec this PC can't play) stays halted through a lock and unlock",
+    ls?.lockStoppedHalted === false && ls.unlockStartedHalted === false && ls.halted?.subs === 3 && ls.halted.state === "error", JSON.stringify(ls));
+  const sl = out.screenLock;
+  check("Pause while locked off: a lock pauses nothing", sl?.offChanges === 0, JSON.stringify(sl));
+  check("on: the lock pauses once, the unlock starts once, with how long it was",
+    sl?.pausedWhileLocked === true && JSON.stringify(sl.afterUnlock?.changes) === '[{"paused":true,"ms":0},{"paused":false,"ms":8000}]' && sl.afterUnlock.paused === false,
+    JSON.stringify(sl));
+  check("the paused time is counted for the load line, a pause still going included, and not twice",
+    sl?.takenWhilePaused === 5000 && sl.afterUnlock?.taken === 3000 && sl.afterUnlock.takenAgain === 0, JSON.stringify(sl));
+  check("an unlock that wasn't reported is noticed, and the streams start again",
+    sl?.missed?.paused === false && sl.missed.last?.paused === false && sl.missed.last.ms === 2000 && sl.missed.warned === 1 && sl.missed.taken === 2000, JSON.stringify(sl?.missed));
   const np = out.noPassword;
   check("a console with no saved password (imported) asks for it, and doesn't log in with none",
     np?.state === "authfailed" && /No password saved/.test(np.message) && np.calls === 0, JSON.stringify(np));

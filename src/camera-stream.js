@@ -22,6 +22,7 @@ const REFRESH_MS = 30 * 60_000;
 const REFRESH_SPREAD = 0.25;
 // A refresh due while the stream isn't live (reconnecting, a stall) waits for it to be live again.
 const REFRESH_RETRY_MS = 10_000;
+const LOCKED_TEXT = "Paused while Windows is locked";
 
 /*
  * Pumps one camera's Protect livestream (fMP4 over the console's own websocket - no RTSP/RTSPS)
@@ -37,6 +38,10 @@ export class CameraStream {
   #opts;
   #abort = null;
   #paused = false;
+  // Windows locked (screen-lock.js): a pause of its own, so it neither undoes nor is undone by a
+  // window's minimize or hide. #startOnUnlock: the stream was running, or asked to start, meanwhile.
+  #locked = false;
+  #startOnUnlock = false;
   #wake = null;
   #status = { state: "", text: "" };
   channel = null;
@@ -62,6 +67,11 @@ export class CameraStream {
 
   start() {
     if (this.#abort || this.#paused) return;
+    if (this.#locked) {
+      this.#startOnUnlock = true;
+      this.#setStatus("paused", LOCKED_TEXT);
+      return;
+    }
     const ctrl = new AbortController();
     this.#abort = ctrl;
     this.#loop(ctrl.signal).catch((err) => this.#opts.log.error(`stream loop crashed: ${errorText(err)}`));
@@ -70,6 +80,7 @@ export class CameraStream {
   stop() {
     this.#abort?.abort();
     this.#abort = null;
+    this.#startOnUnlock = false;
     this.#wakeUp();
   }
 
@@ -95,6 +106,27 @@ export class CameraStream {
     if (!this.#paused) return;
     this.#paused = false;
     this.start();
+  }
+
+  /** Windows is locked: stop pulling video until unlock(). True if a running stream stopped. */
+  lock() {
+    if (this.#locked) return false;
+    this.#locked = true;
+    if (!this.#abort) return false; // paused, halted or not started: nothing to stop or bring back
+    this.stop();
+    this.#startOnUnlock = true;
+    this.#setStatus("paused", LOCKED_TEXT);
+    return true;
+  }
+
+  /** Windows is unlocked: start again what lock() stopped, or what asked to start since. True if it did. */
+  unlock() {
+    if (!this.#locked) return false;
+    this.#locked = false;
+    const start = this.#startOnUnlock;
+    this.#startOnUnlock = false;
+    if (start) this.start();
+    return start;
   }
 
   /** The console's state changed: re-evaluate now instead of waiting out a retry timer. */

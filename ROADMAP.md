@@ -313,6 +313,24 @@ Open:
 - Ceiling mounts: keep two strips when narrowed, or one?
 - The window's shape: a 100° strip wants a wide window; the 360° Aspect ratio menu has 21:9 and Any shape already.
 
+## 19. Pause the cameras while Windows is locked
+
+Found 2026-12-01: Camera Desktop ran at 100 % CPU every night, though it sits locked and unused.
+
+**Status:** shipped in 1.4.19 (Settings → Pause while Windows is locked, on by default). CLAUDE.md, How video flows step 8, has how it works.
+
+What the readings showed (HW Blackbox, every 5 s, against its lock and unlock events, Nov 27 to Dec 1):
+- The extra load follows the Windows lock, not the time of day. The GPU went from about 1.5 W to 5.5 W within 15 s of the lock at 16:47 and back within 10 s of the unlocks at 08:52 and 09:48. Through the locked long weekend (Nov 27-29) it stayed high all day.
+- Locked against unlocked: the PC about 780 % of 800 against about 635 %, Windows' compositor (dwm) 58 % of the GPU against about 22 %, interrupts +33, exacqVision +27, Protect Panes +38 (about 394 % against 356 %). No new process appears, and the CPU temperature stays at about 69 °C.
+- Not the monitor going to sleep: the jump comes before Windows' 60 s screen-off, and the drop comes at the unlock itself, not when the screen woke for the PIN.
+
+Why Windows works harder behind the lock isn't known. Pausing takes away Protect Panes' share at least.
+
+To check on Camera Desktop once it has 1.4.19:
+- The log: `Windows locked: pausing 14 streams` at the evening lock, `Windows unlocked after …: starting 14 streams again` in the morning, and no "unlock wasn't reported" warning 15 s after a lock (that would mean the lock state doesn't read "locked" there).
+- The load lines overnight: `paused while Windows locked 60 min`, with pages and GPU near idle.
+- HW Blackbox overnight: Protect Panes near 0, and whether the GPU's 5.5 W and dwm's 58 % go away with it or are Windows' own.
+
 ---
 
 ## Housekeeping found along the way

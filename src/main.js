@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, screen, session, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, screen, session, shell, Tray } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { createLogger } from "./log.js";
 import { LoadLog } from "./load-log.js";
 import { consoleKey, installCertPinning } from "./cert-pins.js";
 import { Previews } from "./previews.js";
+import { ScreenLock } from "./screen-lock.js";
 import { decryptPassword, DEFAULT_SETTINGS, encryptPassword, newId, Store } from "./store.js";
 import { UPDATE_PUBLIC_KEY } from "./update-key.js";
 import { scoopInstall, sourceKind, takeAfterUpdateNote, Updater, writeAfterUpdateNote } from "./updater.js";
@@ -45,6 +46,8 @@ let updater = null;
 let failedUpdate = null; // the version an in-app update was installing, when this start shows it didn't
 let previews = null;
 let loadLog = null;
+let screenLock = null;
+let testLocked = false; // self-test runs: the lock state their power events and lock-state actions say
 
 const connections = new Map(); // consoleId -> ConsoleConnection
 const camWins = new Map();     // key "<consoleId>/<cameraId>" -> player of that camera's window
@@ -129,11 +132,29 @@ async function init() {
     getCamera: (key) => { const [consoleId, cameraId] = key.split("/"); return connections.get(consoleId)?.camera(cameraId); },
     log: log.child("preview"),
   });
+  // Windows locked: every stream stops until it's unlocked (screen-lock.js says why). Self-test runs
+  // leave the real lock alone, since the owner may lock this PC mid-run: their power-event and
+  // lock-state actions drive it (hooks below), and a CI runner's desktop reads as locked anyway.
+  // PANES_LOCK_POLL_MS is for test runs only.
+  const selftest = !!process.env.PANES_SELFTEST_DIR;
+  screenLock = new ScreenLock({
+    isLocked: selftest ? () => testLocked : () => powerMonitor.getSystemIdleState(1) === "locked",
+    enabled: () => store.settings.pauseWhenLocked,
+    onChange: lockChanged,
+    log: log.child("lock"),
+    pollMs: (selftest && Number(process.env.PANES_LOCK_POLL_MS)) || undefined,
+  });
+  if (!selftest) {
+    powerMonitor.on("lock-screen", () => screenLock.locked());
+    powerMonitor.on("unlock-screen", () => screenLock.unlocked());
+  }
+
   // What the app costs, hourly, so a slow PC's log shows the trend (load-log.js says why).
   // PANES_LOAD_LOG_MS is for test runs only.
   loadLog = new LoadLog({
     getMetrics: () => app.getAppMetrics(),
     getStreams: () => players().map((cw) => ({ state: cw.stream?.status.state, channel: cw.stream?.channel, view: entryOf(cw)?.dewarp?.mode })),
+    pausedMs: () => screenLock.takePausedMs(),
     pageName,
     log: log.child("load"),
   });
@@ -197,6 +218,13 @@ async function init() {
       camWins, log, connections, store,
       hooks: {
         cameraContextMenuTemplate, trayMenuTemplate, updateDewarp, sendCommand,
+        // As powerMonitor's "lock-screen" / "unlock-screen" would, and the lock state with no event.
+        lockEvent: (event) => {
+          testLocked = event === "lock-screen";
+          if (testLocked) screenLock.locked();
+          else screenLock.unlocked();
+        },
+        setLockState: (locked) => { testLocked = !!locked; },
         // Grid tiles are named "grid:<grid name>#<tile index>" in samples and actions.
         gridTiles: () => openGridWins().flatMap((gw) => gw.players.map((cw) => ({ id: `grid:${gw.grid.name}#${cw.index}`, cw, bounds: gw.tileBounds(cw.index), visible: gw.win.isVisible() && gw.tileShown(cw.index) }))),
         gridPageMenuTemplate: (name, index) => {
@@ -417,6 +445,7 @@ function openCameraWindow(key, { flash = true, raise = false } = {}) {
     onRefresh: () => loadLog.refresh(),
     log: log.child(`cam ${cameraId.slice(-6)}`),
   });
+  if (screenLock.paused) cw.stream.lock();
 
   win.loadFile(path.join(__dirname, "renderer", "camera.html"));
   if (process.env.PANES_DEVTOOLS === "1") win.webContents.openDevTools({ mode: "detach" });
@@ -463,6 +492,17 @@ function reconnectStream(cw) {
   const shared = players().filter((p) => p.consoleId === cw.consoleId && p.cameraId === cw.cameraId && p.stream.channel === cw.stream.channel);
   for (const p of shared) p.stream.stop();
   for (const p of shared) p.stream.start();
+}
+
+/** Windows locked or unlocked (screen-lock.js): stop or start every stream, windows and grid tiles. */
+function lockChanged(paused, ms) {
+  // A grid page still loading under a tile takes over first, so its stream is among the players.
+  if (paused) for (const gw of gridWins.values()) gw.settleNow();
+  let n = 0;
+  for (const cw of players()) if (paused ? cw.stream.lock() : cw.stream.unlock()) n++;
+  const s = Math.round(ms / 1000);
+  const span = s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+  log.info(paused ? `Windows locked: pausing ${n} streams until it's unlocked` : `Windows unlocked after ${span}: starting ${n} streams again`);
 }
 
 // A camera page whose renderer died (out of memory, a crash) stayed black for good while its stream
@@ -934,6 +974,7 @@ function gridWindow(grid) {
     cameraPreload: path.join(__dirname, "preload-camera.cjs"),
     makePlayer: makeTilePlayer,
     dropPlayer: (cw) => { cw.stream.stop(); senders.delete(cw.wcId); },
+    screenLocked: () => screenLock.paused,
     refreshMeta: (cw) => setTimeout(() => refreshCameraMeta(cw), 50),
     log: log.child("grid"),
     tilesResized: (g, rects) => {
@@ -978,6 +1019,7 @@ function makeTilePlayer({ gw, index, tile, wc, like = null, autoChannel }) {
     onRefresh: () => loadLog.refresh(),
     log: log.child(`grid ${cameraId.slice(-6)}`),
   });
+  if (screenLock.paused) cw.stream.lock();
   senders.set(wc.id, cw);
   reloadOnCrash(cw);
   return cw;
