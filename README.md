@@ -97,7 +97,8 @@ Dewarping is done by the graphics chip on the one stream that's already being de
 
 | What you see | Fix |
 |---|---|
-| "Login rejected" | Use a local-only account, not a UI.com login. Re-enter the password with **Edit**. |
+| "Login rejected" | Use a local-only account, not a UI.com login. Re-enter the password with **Edit**. `protect-panes.log` says why the console refused it: a wrong password, a locked account, multi-factor sign-in, or the console's own state (its clock out of sync, for example). |
+| "This account isn't allowed to use Protect on this console" | Give the account access to Protect in UniFi OS, or use one that has it. |
 | "Can't reach console" | Check the IP. The app retries on its own every 5-60 s. |
 | "Camera offline" | The camera is disconnected in Protect. The window recovers when it's back. |
 | "Presented a different security certificate" | The app remembers each console's certificate from the first time it connects, and stops if a different one shows up. After a UniFi OS reset, update or a replaced console that's expected: click **Trust the new certificate…** on the console's card. If nothing like that happened, check what's answering at that address first. |

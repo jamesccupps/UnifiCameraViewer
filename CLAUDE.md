@@ -7,7 +7,7 @@ Hard requirements, all deliberate:
 - **Direct login by IP** with a local account. No ui.com/cloud, no MFA.
 - **Low resource use.** Medium channel by default, GPU decode via MSE, minimized windows stop streaming, WebGL only for 360° windows.
 
-Current version: **1.4.17**, released through the GitHub Actions release workflow. Each version's additions (ROADMAP.md has the detail):
+Current version: **1.4.18**, released through the GitHub Actions release workflow. Each version's additions (ROADMAP.md has the detail):
 - **1.2.0:** color-range fix for crushed shadows, name label collapse and per-window hide, clock on 360° views, Apply to all, Hide / Show cameras, named layouts with Protect liveview import, signed in-place updates.
 - **1.3.0:** the Setup.exe installer, Arrange and Close all, the layout editor, the tabbed camera list with hover tips, 360° Single view, and undici patched for security.
 - **1.3.1:** portable copies' in-app update fixed (the helper's working folder blocked the swap); Arrange / "Use what's on screen" missing just-shown windows.
@@ -59,6 +59,11 @@ Current version: **1.4.17**, released through the GitHub Actions release workflo
   - The load line names the busiest page's camera and its private memory (Config and logs, the load line).
   - Tests: the mock hides ffmpeg's console window, and e2e judges garage's frames on progress.
   - A small update for 1.4.13 to 1.4.16 copies (Electron 45.4.1).
+- **1.4.18:** dependency updates from a security review of the repo (2026-12-01).
+  - Electron 45.4.1 → 45.5.0: Chromium 156.0.8078.109 (was .100); Node stays 24.22.3. Its other fixes (Web Audio, spellcheck, `showMessageBox` with a signal, `prefers-contrast`) touch nothing the app uses. Dependabot PR #4.
+  - unifi-protect 5.5.0 → 5.7.1, with undici 8.14.0. A refused sign-in's reason reaches the log, and an account with no access to the console now gets "This account isn't allowed to use Protect on this console" (A refused login is retried, in Gotchas). Dependabot PR #3 had 5.7.0. 5.7.2 came out the same day and was left: hours old, and it changes only Opus/UBV streams and log wording.
+  - The 9 CodeQL alerts, all in test files, were dismissed as "used in tests", and Dependabot's minimatch alert (build tools only) as tolerable risk.
+  - A full update for every copy, since the Electron version changed.
 
 The owner ran 1.0 to 1.2 on the real consoles, and their installed copy updated itself from 1.3.1 to 1.4.0 in the app (the installer path). Later versions are tested against the real consoles only through runs from source on a copy of the config. For 1.4.3 the owner used such a run themselves before the release: liveview import, enlarge, reconnect and the Access reader.
 
