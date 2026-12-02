@@ -324,12 +324,17 @@ What the readings showed (HW Blackbox, every 5 s, against its lock and unlock ev
 - Locked against unlocked: the PC about 780 % of 800 against about 635 %, Windows' compositor (dwm) 58 % of the GPU against about 22 %, interrupts +33, exacqVision +27, Protect Panes +38 (about 394 % against 356 %). No new process appears, and the CPU temperature stays at about 69 °C.
 - Not the monitor going to sleep: the jump comes before Windows' 60 s screen-off, and the drop comes at the unlock itself, not when the screen woke for the PIN.
 
-Why Windows works harder behind the lock isn't known. Pausing takes away Protect Panes' share at least.
-
-To check on Camera Desktop once it has 1.4.19:
-- The log: `Windows locked: pausing 14 streams` at the evening lock, `Windows unlocked after …: starting 14 streams again` in the morning, and no "unlock wasn't reported" warning 15 s after a lock (that would mean the lock state doesn't read "locked" there).
-- The load lines overnight: `paused while Windows locked 60 min`, with pages and GPU near idle.
-- HW Blackbox overnight: Protect Panes near 0, and whether the GPU's 5.5 W and dwm's 58 % go away with it or are Windows' own.
+**Checked on Camera Desktop, its first locked night on 1.4.19** (Dec 1 16:51 to Dec 2 10:30 local, 17 h 38 min):
+- The log said `Windows locked: pausing 14 streams until it's unlocked` at the lock and `Windows unlocked after 17 h 38 min: starting 14 streams again` at the unlock, each within a second of HW Blackbox's session events. There was no "unlock wasn't reported" warning, so the lock state read "locked" there all night.
+- Every load line overnight: `paused while Windows locked 60 min`, main and GPU 0, pages 3 % in all, no video in.
+- HW Blackbox, against the 1.4.17 night before (averages from 10 min after the lock to 10 min before the unlock):
+  - The PC went from 783 % of 800 to 99 %, and CPU load from 98 % to 13 %.
+  - The CPU package went from 24.6 W to 4.5 W, the GPU from 5.7 W to 0.6 W, and the CPU temperature from 69.5 °C to 42.4 °C.
+  - Protect Panes went from 394 % to 4 %, dwm from 55 % CPU and 58 % of the GPU to 4 % and 5 %, and exacqVision from 93 % to 40 %.
+  - Within 30 s of the lock, the GPU went from 1.4 W to 0.6 W and the package from 22 W to 7 W. On 1.4.17 the GPU had gone from 1.4 W to 5.5 W at the lock.
+- So the compositor's extra work behind the lock was Protect Panes' windows, not Windows' own. Why live video windows cost dwm more behind the lock screen than on the desktop still isn't known.
+- By day nothing changed, as expected: the PC about 650 %, Protect Panes about 353 %.
+- 6 s after the unlock, 2 of the 14 streams asked for a restart ("no new frames") and came back. There were none after that.
 
 ---
 

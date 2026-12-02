@@ -67,6 +67,7 @@ Current version: **1.4.19**, released through the GitHub Actions release workflo
     - unifi-protect 5.5.0 → 5.7.1, with undici 8.14.0. A refused sign-in's reason reaches the log, and an account with no access to the console now gets "This account isn't allowed to use Protect on this console" (A refused login is retried, in Gotchas). Dependabot PR #3 had 5.7.0. 5.7.2 came out the same day and was left: hours old, and it changes only Opus/UBV streams and log wording.
     - The 9 CodeQL alerts, all in test files, were dismissed as "used in tests", and Dependabot's minimatch alert (build tools only) as tolerable risk.
   - A full update for every copy, since the Electron version changed.
+  - On Camera Desktop's first locked night (2026-12-01 to 12-02), the PC went from 783 % of 800 to 99 %, and the CPU package from 24.6 W to 4.5 W (How video flows step 8).
 
 The owner ran 1.0 to 1.2 on the real consoles, and their installed copy updated itself from 1.3.1 to 1.4.0 in the app (the installer path). Later versions are tested against the real consoles only through runs from source on a copy of the config. For 1.4.3 the owner used such a run themselves before the release: liveview import, enlarge, reconnect and the Access reader.
 
@@ -185,9 +186,17 @@ site/                       The project page, https://jamesccupps.github.io/Unif
      - The GPU went from about 1.5 W to 5.5 W within 15 s of each lock and back within 10 s of each unlock, and it stayed high all through a locked long weekend.
      - Windows' compositor (dwm) went from about 22 % of the GPU to 58 %, the CPU package from about 20.5 W to 24.6 W, and the PC from about 80 % CPU to all of it. Interrupts, exacqVision and Protect Panes each used more, with no new process and the CPU temperature flat.
      - It isn't the monitor sleeping: the jump comes before Windows' 60 s screen-off, and the drop comes at the unlock, not when the screen wakes for the PIN.
-     - Why Windows works harder behind the lock isn't known. Protect Panes, about 390 % of a core at night, showed cameras nobody could see.
+     - Protect Panes, about 390 % of a core at night, showed cameras nobody could see. The first locked night on 1.4.19 showed that the compositor's extra work was its windows (below). Why live video windows cost dwm more behind the lock screen isn't known.
    - Tests can't lock Windows. In self-test runs the app doesn't listen to the real lock at all: the owner may lock this PC mid-run, and a CI runner's desktop reads as locked. The selftest's `power-event` action does what Electron's event would (`hooks.lockEvent`), and `lock-state` sets what the app reads, with no event. `PANES_LOCK_POLL_MS` shortens the poll. The streams suite's fourth launch locks, unlocks, turns the setting off and locks again, then has Electron miss an unlock. The connection suite covers `lock()` / `unlock()` against `pause()`, a restart and a halt, plus `ScreenLock`'s own logic.
-   - Not verified on a real lock yet: `getSystemIdleState` reading "locked" behind the real lock screen (if it didn't, the poll would start the streams 15 s after each lock and the log would say so), and how much of the compositor's extra work goes away with Protect Panes' windows still.
+   - Checked on a real lock (Camera Desktop, 2026-12-01 to 12-02, 17 h 38 min locked):
+     - The lock and unlock lines came within a second of HW Blackbox's session events.
+     - No "unlock wasn't reported" warning, so `getSystemIdleState` read "locked" behind the real lock screen all night.
+     - Against the 1.4.17 night before:
+       - the PC went from 783 % of 800 to 99 %;
+       - the CPU package from 24.6 W to 4.5 W, and the GPU from 5.7 W to 0.6 W;
+       - dwm from 58 % of the GPU to 5 %, and the CPU temperature from 69.5 °C to 42.4 °C.
+     - At the lock the GPU fell, where on 1.4.17 it rose from 1.4 W to 5.5 W, so the extra work was compositing Protect Panes' windows.
+     - After the unlock, 2 of 14 streams needed one "no new frames" restart 6 s in. ROADMAP #19 has the rest.
 
 ## IPC
 
