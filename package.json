@@ -40,7 +40,7 @@
     "sign-release": "node scripts/sign-release.js"
   },
   "dependencies": {
-    "unifi-protect": "5.7.1"
+    "unifi-protect": "5.7.3"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
